@@ -20,13 +20,6 @@ FEEDS = [
         "fallback_url": "https://fetchrss.com/feed/1x2ohgBJlEcd1x2oqv9IrFnu.rss",
     },
     {
-        "id": "informacje-czest",
-        "name": "Informacje Częstochowskie",
-        "url": "https://informacje-czest.pl/rss",
-        # Returns HTTP 429 without a browser User-Agent; see fetch.USER_AGENT.
-        "trust_pubdate": True,
-    },
-    {
         "id": "zycieczestochowy",
         "name": "Życie Częstochowy",
         "url": "https://zycieczestochowy.pl/rss",

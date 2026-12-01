@@ -53,6 +53,29 @@ ARTICLE_LINK_RE = re.compile(r'href="(/[a-z0-9-]+/ar/c\d+p?\d*-\d+)"')
 MAX_NEW_CLASSIFICATIONS_PER_RUN = 40  # politeness cap; steady-state need is far lower
 CLASSIFY_DELAY = 1  # seconds between article-page fetches
 
+# The site sits behind Cloudflare, which now and then answers with a "Just a
+# moment..." challenge (HTTP 403). That is the site actively declining
+# automated traffic, so after a few misses in a row the run stops and tries
+# again next hour rather than pushing through it.
+MAX_CONSECUTIVE_FAILURES = 3
+
+NO_ARTICLE_NODE = "(no-article-node)"
+
+
+class TransientFetchError(RuntimeError):
+    """No usable page right now (challenge, timeout, ...). Not a verdict on
+    the article, so it must never be cached as "rejected"."""
+
+
+def _text(value):
+    """JSON-LD lets nearly any field be a string, an object or a list of
+    either (multi-author pieces list several Person objects)."""
+    if isinstance(value, list):
+        return ", ".join(t for t in (_text(v) for v in value) if t)
+    if isinstance(value, dict):
+        return _text(value.get("name") or value.get("@value") or "")
+    return clean_text(str(value)) if value else ""
+
 
 def _candidate_links(html_body):
     seen, links = set(), []
@@ -70,28 +93,31 @@ def _parse_published(raw):
         return None
     try:
         return datetime.fromisoformat(raw).astimezone(timezone.utc).isoformat()
-    except ValueError:
+    except (ValueError, TypeError):
         return None
 
 
 def _classify_and_build(url):
-    """Fetch one article page. Returns (item_dict_or_None, section_or_None)."""
+    """Fetch one article page. Returns (item_dict_or_None, section).
+
+    Raises TransientFetchError when the page itself couldn't be obtained —
+    callers must not cache that as a rejection.
+    """
     try:
         _, body, _, _ = http_get(url)
     except RuntimeError as e:
-        log(f"naszemiasto: fetch failed for {url} — {e}")
-        return None, None
+        raise TransientFetchError(str(e)) from None
 
     node = netutil.jsonld_article(body)
     if not node:
-        return None, None
+        return None, NO_ARTICLE_NODE
 
-    section = node.get("articleSection")
-    if section not in ACCEPTED_SECTIONS:
+    section = _text(node.get("articleSection"))
+    if not ({s.strip() for s in section.split(",")} & ACCEPTED_SECTIONS):
         return None, section
 
-    title = clean_text(node.get("headline") or "")
-    canonical = normalise_link(node.get("url") or url) or normalise_link(url)
+    title = _text(node.get("headline"))
+    canonical = normalise_link(_text(node.get("url")) or url) or normalise_link(url)
     if not title or not canonical:
         return None, section
 
@@ -100,10 +126,10 @@ def _classify_and_build(url):
         "feed_id": "naszemiasto",
         "title": title,
         "link": canonical,
-        "summary": clean_text(node.get("description") or ""),
-        "author": clean_text(((node.get("author") or {}).get("name")) or ""),
+        "summary": _text(node.get("description")),
+        "author": _text(node.get("author")),
         "categories": [section] if section else [],
-        "pub_ts": _parse_published(node.get("datePublished")),
+        "pub_ts": _parse_published(_text(node.get("datePublished"))),
         "title_hash": title_hash(title),
     }
     return item, section
@@ -120,6 +146,7 @@ def run(conn, feed, bootstrap):
 
     new_items = 0
     classified_this_run = 0
+    consecutive_failures = 0
     for url in candidates:
         key = normalise_link(url)
         cached = store.get_classification(conn, key)
@@ -131,7 +158,18 @@ def run(conn, feed, bootstrap):
         if classified_this_run >= MAX_NEW_CLASSIFICATIONS_PER_RUN:
             continue  # picked up on a later run
 
-        item, section = _classify_and_build(url)
+        try:
+            item, section = _classify_and_build(url)
+        except Exception as e:  # one odd article must not abort the run
+            consecutive_failures += 1
+            log(f"naszemiasto: skipped {url} — {type(e).__name__}: {e}")
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                log("naszemiasto: several failures in a row (likely a Cloudflare "
+                    "challenge) — stopping this run, will retry next run")
+                break
+            time.sleep(CLASSIFY_DELAY)
+            continue  # deliberately not cached, so it is retried next run
+        consecutive_failures = 0
         store.save_classification(conn, key, section, accepted=item is not None)
         conn.commit()
         classified_this_run += 1
