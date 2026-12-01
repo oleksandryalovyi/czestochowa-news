@@ -8,12 +8,11 @@ task reads to draft one Ukrainian Telegram post.
 
 The sources cannot be asked "what was published in the last 24 hours":
 
-| Source | Problem |
-|---|---|
-| `zycieczestochowy.pl` | Feed only holds ~11 hours of items — a once-a-day fetch silently loses stories. Also serves a leading newline before `<?xml`, and publishes **no summary** (only a boilerplate footer). |
-| `czestochowa.naszemiasto.pl` | No real per-city RSS feed at all — see below. |
-| `informacje-czest.pl` | Returns HTTP 429 to any request without a browser `User-Agent`. |
-| `gazetacz.com.pl` | Fine, but appends a boilerplate footer to every summary. |
+| Source                       | Problem                                                                                                                                                                                 |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zycieczestochowy.pl`        | Feed only holds ~11 hours of items — a once-a-day fetch silently loses stories. Also serves a leading newline before `<?xml`, and publishes **no summary** (only a boilerplate footer). |
+| `czestochowa.naszemiasto.pl` | No real per-city RSS feed at all — see below.                                                                                                                                           |
+| `gazetacz.com.pl`            | Fine, but appends a boilerplate footer to every summary.                                                                                                                                |
 
 So `fetch.py` runs **hourly**, records `first_seen` on insert, and the digest
 window is computed from observed data. Where a source reports no trustworthy
@@ -46,25 +45,6 @@ would get re-fetched every hour for no reason. A fresh backlog is capped at
 `scrape_naszemiasto.py`) and picked up over subsequent hourly runs, so it never
 turns one poll into a multi-minute crawl.
 
-**Fallback:** if the scraper errors for any reason (most likely a 403 if the
-site starts blocking it), `fetch.py` falls back for that run to the old
-FetchRSS-generated feed (`feeds.py`'s `fallback_url`) rather than losing the
-source entirely. Fallback items never get their `pubDate` trusted — FetchRSS
-stamps its own scrape time, not the real publish time — so they fall back to
-`first_seen`, same as before the scraper existed. A fallback that succeeds is
-still logged clearly in `logs/fetch.log`, but is *not* surfaced as an
-unhealthy source in the digest, since the source did come through — just via
-the safety net. Only when both the scrape and the fallback fail is it marked
-unhealthy.
-
-**Keeping the fallback alive:** FetchRSS deletes feeds it hasn't been asked
-for in a while. Since the fallback is only ever hit when the scraper fails,
-it could otherwise sit untouched for months and get deleted right when it's
-actually needed. `keepalive_fetchrss.py` exists purely to prevent that — it
-makes one plain request to the FetchRSS URL every 3 days
-(`com.user.rssnews.fetchrss-keepalive`, see below) and does nothing else: no
-parsing, no storing. The real fallback logic lives only in `fetch.py`.
-
 **Note on robots.txt:** `czestochowa.naszemiasto.pl/robots.txt` names
 `ClaudeBot` (along with `GPTBot`, `CCBot`, etc.) as disallowed, while leaving
 `User-agent: *` open for general browsing. This was flagged to and confirmed
@@ -74,18 +54,17 @@ large-scale AI-training crawling that directive targets.
 
 ## Pieces
 
-| File | Role |
-|---|---|
-| `feeds.py` | Source list — RSS feeds and the naszemiasto scraper, plus the `trust_pubdate` flag |
-| `netutil.py` | Shared HTTP + text helpers (User-Agent, retries, link/text cleanup, JSON-LD parsing) used by both `fetch.py` and `scrape_naszemiasto.py` |
-| `fetch.py` | Hourly poll → SQLite. Conditional GET, retries, per-source failure isolation, page-summary enrichment, dispatches to the scraper for `kind: "scrape"` sources |
-| `scrape_naszemiasto.py` | naszemiasto.pl scraper — see above |
-| `keepalive_fetchrss.py` | Pings the FetchRSS fallback feed every 3 days so FetchRSS doesn't delete it for inactivity — see above |
-| `healthcheck.py` | Every 2h, re-registers any of the launchd jobs below that silently isn't loaded, and notifies if it had to — see "If a launchd job goes missing" below |
-| `store.py` | Schema, `first_seen` bookkeeping, the scrape classification cache, the 24h window query |
-| `digest.py` | Builds `digests/YYYY-MM-DD.{json,md}` + `latest.{json,md}`, mirrors to Notion |
-| `notion.py` | Minimal Notion REST client |
-| `launchd/` | The two LaunchAgents |
+| File                    | Role                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feeds.py`              | Source list — RSS feeds and the naszemiasto scraper, plus the `trust_pubdate` flag                                                                            |
+| `netutil.py`            | Shared HTTP + text helpers (User-Agent, retries, link/text cleanup, JSON-LD parsing) used by both `fetch.py` and `scrape_naszemiasto.py`                      |
+| `fetch.py`              | Hourly poll → SQLite. Conditional GET, retries, per-source failure isolation, page-summary enrichment, dispatches to the scraper for `kind: "scrape"` sources |
+| `scrape_naszemiasto.py` | naszemiasto.pl scraper — see above                                                                                                                            |
+| `healthcheck.py`        | Every 2h, re-registers any of the launchd jobs below that silently isn't loaded, and notifies if it had to — see "If a launchd job goes missing" below        |
+| `store.py`              | Schema, `first_seen` bookkeeping, the scrape classification cache, the 24h window query                                                                       |
+| `digest.py`             | Builds `digests/YYYY-MM-DD.{json,md}` + `latest.{json,md}`, mirrors to Notion                                                                                 |
+| `notion.py`             | Minimal Notion REST client                                                                                                                                    |
+| `launchd/`              | The two LaunchAgents                                                                                                                                          |
 
 Stdlib only — no venv, nothing for `launchd` to activate.
 
@@ -93,9 +72,6 @@ Stdlib only — no venv, nothing for `launchd` to activate.
 
 - `com.user.rssnews.fetch` — hourly at **:17**
 - `com.user.rssnews.digest` — daily at **07:55** and **18:55**
-- `com.user.rssnews.fetchrss-keepalive` — every **3 days** (`StartInterval`,
-  not a fixed clock time — see below), plus once immediately whenever the job
-  is loaded
 - `com.user.rssnews.healthcheck` — every **2 hours**, plus once immediately on
   load — see "If a launchd job goes missing" below
 - Claude scheduled task `czestochowa-telegram-pick` — daily around **08:05**,
@@ -137,8 +113,8 @@ loaded" check, which is why `healthcheck.py` checks for both specifically:
    underlying OS-level cause is fully understood; this is what was verified
    empirically.
 
-`healthcheck.py` runs every 2 hours and checks for both: whether `fetch`,
-`digest`, and `fetchrss-keepalive` are actually registered (recovers with
+`healthcheck.py` runs every 2 hours and checks for both: whether `fetch` and
+`digest` are actually registered (recovers with
 `bootstrap`), and whether each one's log has gone stale relative to how often
 it's supposed to run (recovers by rotating the log aside — kept, not deleted,
 as `logs/<name>.log.stuck-<timestamp>` — then re-registering and kicking it
@@ -151,7 +127,7 @@ The healthcheck job is itself a LaunchAgent, so it shares some of the same
 exposure. To check everything by hand at any time:
 
 ```bash
-launchctl list | grep rssnews                        # should show all four jobs
+launchctl list | grep rssnews                        # should show fetch, digest, healthcheck
 launchctl print gui/$(id -u)/com.user.rssnews.fetch | grep -E "last exit|runs ="
 ```
 

@@ -38,17 +38,16 @@ import time
 from netutil import log
 
 ROOT = "/Users/user/Documents/Pets/rss-news"
-JOBS = ["com.user.rssnews.fetch", "com.user.rssnews.digest", "com.user.rssnews.fetchrss-keepalive"]
+JOBS = ["com.user.rssnews.fetch", "com.user.rssnews.digest"]
 
 # label -> (log file, max hours since last write before it's considered stuck)
-# Generous margins: fetch runs hourly, digest at 07:55/18:55 (~13h max gap),
-# keepalive every 3 days. healthcheck.py's own log is deliberately excluded —
+# Generous margins: fetch runs hourly, digest at 07:55/18:55 (~13h max gap).
+# healthcheck.py's own log is deliberately excluded —
 # it's expected to sit empty for days whenever nothing needs recovering, so
 # staleness isn't a meaningful signal for it.
 STALE_AFTER_HOURS = {
     "com.user.rssnews.fetch": ("logs/fetch.log", 3),
     "com.user.rssnews.digest": ("logs/digest.log", 15),
-    "com.user.rssnews.fetchrss-keepalive": ("logs/fetchrss-keepalive.log", 96),
 }
 
 
