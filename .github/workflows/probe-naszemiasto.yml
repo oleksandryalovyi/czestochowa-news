@@ -1,0 +1,17 @@
+name: Probe naszemiasto
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Runner egress IP
+        run: curl -s https://api.ipify.org; echo
+      - name: Probe naszemiasto
+        run: python3 probe_naszemiasto.py
